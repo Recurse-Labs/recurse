@@ -168,6 +168,14 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         docs_url: "https://openrouter.ai/keys",
         extra_headers: NONE,
     },
+    ProviderPreset {
+        id: "aimlapi",
+        name: "AI/ML API",
+        base_url: "https://api.aimlapi.com/v1",
+        auth: AuthKind::ApiKey,
+        docs_url: "https://aimlapi.com/app/keys",
+        extra_headers: NONE,
+    },
     // -- Fast inference vendors --
     ProviderPreset {
         id: "groq",
@@ -323,6 +331,42 @@ pub fn find(id: &str) -> Option<&'static ProviderPreset> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
+/// Host of the AI/ML API preset, matched exactly (no suffix/prefix match).
+const AIMLAPI_HOST: &str = "api.aimlapi.com";
+
+/// The `type` AI/ML API's `/models` catalog gives models served on
+/// `POST /chat/completions`, the only route the agent loop speaks.
+const AIMLAPI_CHAT_TYPE: &str = "openai/chat-completions";
+
+/// Whether one entry of an OpenAI-compatible `{base}/models` response
+/// belongs in the chat model picker.
+///
+/// AI/ML API's `/models` lists every model it serves (image, video,
+/// speech, embeddings, ...) and tags each with a `type`; only
+/// `openai/chat-completions` entries work with the agent loop. Every other
+/// endpoint keeps its full list, unchanged.
+///
+/// ```
+/// use recurse_agent::providers::is_chat_model_entry;
+/// use serde_json::json;
+///
+/// let chat = json!({"id": "openai/gpt-4o-mini", "type": "openai/chat-completions"});
+/// let video = json!({"id": "some/video-model", "type": "internal/video-generations/submit"});
+/// assert!(is_chat_model_entry("https://api.aimlapi.com/v1", &chat));
+/// assert!(!is_chat_model_entry("https://api.aimlapi.com/v1", &video));
+/// assert!(is_chat_model_entry("https://api.together.xyz/v1", &video));
+/// ```
+#[must_use]
+pub fn is_chat_model_entry(base_url: &str, entry: &serde_json::Value) -> bool {
+    let is_aimlapi = reqwest::Url::parse(base_url)
+        .ok()
+        .is_some_and(|u| u.scheme() == "https" && u.host_str() == Some(AIMLAPI_HOST));
+    if !is_aimlapi {
+        return true;
+    }
+    entry.get("type").and_then(|t| t.as_str()) == Some(AIMLAPI_CHAT_TYPE)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -392,6 +436,48 @@ mod tests {
             .extra_headers
             .iter()
             .any(|(k, _)| *k == "Copilot-Integration-Id"));
+    }
+
+    #[test]
+    fn aimlapi_is_a_plain_api_key_gateway_on_its_exact_host() {
+        let p = find("aimlapi").expect("AI/ML API provider present");
+        assert_eq!(p.name, "AI/ML API");
+        assert_eq!(p.base_url, "https://api.aimlapi.com/v1");
+        assert_eq!(p.auth, AuthKind::ApiKey);
+        assert!(p.extra_headers.is_empty(), "no extra headers for AI/ML API");
+        let url = reqwest::Url::parse(p.base_url).unwrap();
+        assert_eq!(url.host_str(), Some("api.aimlapi.com"));
+        let ids: Vec<&str> = PROVIDERS.iter().map(|p| p.id).collect();
+        let openrouter = ids.iter().position(|id| *id == "openrouter").unwrap();
+        assert_eq!(ids[openrouter + 1], "aimlapi", "listed with the gateways");
+    }
+
+    #[test]
+    fn aimlapi_model_list_keeps_only_chat_completions_models() {
+        let base = find("aimlapi").unwrap().base_url;
+        let chat = serde_json::json!({"id": "a", "type": "openai/chat-completions"});
+        let image = serde_json::json!({"id": "b", "type": "openai/image-generations"});
+        let messages = serde_json::json!({"id": "c", "type": "anthropic/messages"});
+        let untyped = serde_json::json!({"id": "d"});
+        assert!(is_chat_model_entry(base, &chat));
+        assert!(!is_chat_model_entry(base, &image));
+        assert!(!is_chat_model_entry(base, &messages));
+        assert!(!is_chat_model_entry(base, &untyped));
+    }
+
+    #[test]
+    fn other_endpoints_keep_their_full_model_list() {
+        let image = serde_json::json!({"id": "b", "type": "image"});
+        for base in [
+            "https://openrouter.ai/api/v1",
+            "https://api.together.xyz/v1",
+            "http://localhost:11434/v1",
+            "https://api.aimlapi.com.example.net/v1",
+            "https://evil-api.aimlapi.com/v1",
+            "not a url",
+        ] {
+            assert!(is_chat_model_entry(base, &image), "{base}");
+        }
     }
 
     #[test]
