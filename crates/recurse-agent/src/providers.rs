@@ -173,7 +173,7 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         name: "TrustedRouter",
         base_url: "https://api.trustedrouter.com/v1",
         auth: AuthKind::ApiKey,
-        docs_url: "https://trustedrouter.com/console/api-keys",
+        docs_url: "https://trustedrouter.com/console/api-keys?utm_source=recurse",
         extra_headers: NONE,
     },
     // -- Fast inference vendors --
