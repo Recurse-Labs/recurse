@@ -1139,6 +1139,9 @@ fn fetch_custom_models(
             let Some(id) = m.get("id").and_then(|v| v.as_str()) else {
                 continue;
             };
+            if !recurse_agent::providers::is_chat_model_entry(base, m) {
+                continue;
+            }
             let name = m.get("name").and_then(|v| v.as_str()).unwrap_or(id);
             out.push(ModelInfo {
                 id: id.to_string(),
