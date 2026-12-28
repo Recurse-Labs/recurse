@@ -176,6 +176,14 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         docs_url: "https://aimlapi.com/app/keys",
         extra_headers: NONE,
     },
+    ProviderPreset {
+        id: "trustedrouter",
+        name: "TrustedRouter",
+        base_url: "https://api.trustedrouter.com/v1",
+        auth: AuthKind::ApiKey,
+        docs_url: "https://trustedrouter.com/console/api-keys?utm_source=recurse",
+        extra_headers: NONE,
+    },
     // -- Fast inference vendors --
     ProviderPreset {
         id: "groq",
@@ -418,6 +426,17 @@ mod tests {
         let zai = find("zai").expect("Z.AI provider present");
         assert_eq!(zai.auth, AuthKind::AnthropicApiKey);
         assert!(zai.base_url.ends_with("/v1/messages"));
+    }
+
+    /// The gateway preset resolves to its chat completions route.
+    #[test]
+    fn trustedrouter_uses_the_openai_compatible_path() {
+        let preset = find("trustedrouter").expect("TrustedRouter provider present");
+        assert_eq!(preset.auth, AuthKind::ApiKey);
+        assert_eq!(
+            crate::agent::normalize_endpoint(preset.base_url),
+            "https://api.trustedrouter.com/v1/chat/completions"
+        );
     }
 
     #[test]
