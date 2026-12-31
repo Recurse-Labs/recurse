@@ -184,6 +184,14 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         docs_url: "https://trustedrouter.com/console/api-keys?utm_source=recurse",
         extra_headers: NONE,
     },
+    ProviderPreset {
+        id: "aiapi-network",
+        name: "AI API (aiapi.network)",
+        base_url: "https://api.aiapi.network/v1",
+        auth: AuthKind::ApiKey,
+        docs_url: "https://aiapi.network/keys",
+        extra_headers: NONE,
+    },
     // -- Fast inference vendors --
     ProviderPreset {
         id: "groq",
@@ -346,13 +354,21 @@ const AIMLAPI_HOST: &str = "api.aimlapi.com";
 /// `POST /chat/completions`, the only route the agent loop speaks.
 const AIMLAPI_CHAT_TYPE: &str = "openai/chat-completions";
 
+/// Host of the AI API (aiapi.network) preset, matched exactly.
+const AIAPI_NETWORK_HOST: &str = "api.aiapi.network";
+
+/// The `type` AI API's `/models` catalog gives its chat models. The other
+/// types are `image`, `video`, `audio` and `embeddings`.
+const AIAPI_NETWORK_CHAT_TYPE: &str = "text";
+
 /// Whether one entry of an OpenAI-compatible `{base}/models` response
 /// belongs in the chat model picker.
 ///
 /// AI/ML API's `/models` lists every model it serves (image, video,
 /// speech, embeddings, ...) and tags each with a `type`; only
-/// `openai/chat-completions` entries work with the agent loop. Every other
-/// endpoint keeps its full list, unchanged.
+/// `openai/chat-completions` entries work with the agent loop. AI API
+/// (aiapi.network) does the same and tags its chat models `text`. Every
+/// other endpoint keeps its full list, unchanged.
 ///
 /// ```
 /// use recurse_agent::providers::is_chat_model_entry;
@@ -366,13 +382,16 @@ const AIMLAPI_CHAT_TYPE: &str = "openai/chat-completions";
 /// ```
 #[must_use]
 pub fn is_chat_model_entry(base_url: &str, entry: &serde_json::Value) -> bool {
-    let is_aimlapi = reqwest::Url::parse(base_url)
+    let host = reqwest::Url::parse(base_url)
         .ok()
-        .is_some_and(|u| u.scheme() == "https" && u.host_str() == Some(AIMLAPI_HOST));
-    if !is_aimlapi {
-        return true;
-    }
-    entry.get("type").and_then(|t| t.as_str()) == Some(AIMLAPI_CHAT_TYPE)
+        .filter(|u| u.scheme() == "https")
+        .and_then(|u| u.host_str().map(str::to_owned));
+    let chat_type = match host.as_deref() {
+        Some(AIMLAPI_HOST) => AIMLAPI_CHAT_TYPE,
+        Some(AIAPI_NETWORK_HOST) => AIAPI_NETWORK_CHAT_TYPE,
+        _ => return true,
+    };
+    entry.get("type").and_then(|t| t.as_str()) == Some(chat_type)
 }
 
 #[cfg(test)]
@@ -485,6 +504,29 @@ mod tests {
     }
 
     #[test]
+    fn aiapi_network_uses_the_existing_api_key_path() {
+        let preset = find("aiapi-network").expect("AI API provider present");
+        assert_eq!(preset.name, "AI API (aiapi.network)");
+        assert_eq!(preset.auth, AuthKind::ApiKey);
+        assert!(preset.extra_headers.is_empty());
+        assert_eq!(
+            crate::agent::normalize_endpoint(preset.base_url),
+            "https://api.aiapi.network/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn aiapi_network_model_list_keeps_only_text_models() {
+        let base = find("aiapi-network").unwrap().base_url;
+        let text = serde_json::json!({"id": "a", "type": "text"});
+        assert!(is_chat_model_entry(base, &text));
+        for kind in ["image", "video", "audio", "embeddings"] {
+            let entry = serde_json::json!({"id": "b", "type": kind});
+            assert!(!is_chat_model_entry(base, &entry), "{kind}");
+        }
+    }
+
+    #[test]
     fn other_endpoints_keep_their_full_model_list() {
         let image = serde_json::json!({"id": "b", "type": "image"});
         for base in [
@@ -493,6 +535,7 @@ mod tests {
             "http://localhost:11434/v1",
             "https://api.aimlapi.com.example.net/v1",
             "https://evil-api.aimlapi.com/v1",
+            "https://api.aiapi.network.example.net/v1",
             "not a url",
         ] {
             assert!(is_chat_model_entry(base, &image), "{base}");
